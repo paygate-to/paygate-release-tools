@@ -21,6 +21,7 @@ php and node are used when they are installed.
 """
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -260,15 +261,37 @@ def detect_kind(root):
 
 
 # ---------------------------------------------------------------- packaging
+def export_ignored(root):
+    """Patterns marked export-ignore in the root .gitattributes: GitHub's "Download ZIP" leaves them out."""
+    path = os.path.join(root, '.gitattributes')
+    if not os.path.exists(path):
+        return []
+    return [parts[0] for parts in ((line.split()) for line in (read_text(path) or '').splitlines())
+            if len(parts) > 1 and not parts[0].startswith('#') and 'export-ignore' in parts[1:]]
+
+
+def is_export_ignored(name, patterns):
+    segments = name.split('/')
+    for pattern in patterns:
+        if pattern.startswith('/') or '/' in pattern.strip('/'):
+            candidates = ['/'.join(segments[:i]) for i in range(1, len(segments) + 1)]
+        else:
+            candidates = segments
+        if any(fnmatch.fnmatchcase(c, pattern.strip('/')) for c in candidates):
+            return True
+    return False
+
+
 def package(repo, root, version, out_dir):
     """<repo>-<version>.zip with the same top folder as GitHub's "Download ZIP" (<repo>-main/),
     so WordPress keeps updating the same plugin folder."""
     os.makedirs(out_dir, exist_ok=True)
     target = os.path.join(out_dir, '%s-%s.zip' % (repo, version or 'unversioned'))
     top = repo + '-main'
+    ignored = export_ignored(root)
     with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as zf:
         for path in walk(root):
-            if os.path.basename(path) in EXCLUDE_FILES:
+            if os.path.basename(path) in EXCLUDE_FILES or is_export_ignored(rel(path, root), ignored):
                 continue
             info = zipfile.ZipInfo(top + '/' + rel(path, root), date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED

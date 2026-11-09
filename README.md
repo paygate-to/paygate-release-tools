@@ -34,7 +34,7 @@ The exit code is 1 when anything failed, so it can run before a commit, a tag or
 `--package` builds `dist/<Repository>-<version>.zip` for every repository that passed, plus `SHA256SUMS.txt`.
 
 - The top folder inside each ZIP is `<Repository>-main/`, exactly like GitHub's **Download ZIP**. WordPress uses that folder name for the plugin, so updating from a release ZIP replaces the plugin installed from GitHub instead of adding a second copy.
-- `.git`, `.github`, `node_modules`, the root `vendor` folder, editor folders, `composer.lock` and test caches are left out.
+- `.git`, `.github`, `node_modules`, the root `vendor` folder, editor folders, `composer.lock`, test caches and the paths marked `export-ignore` in the repository's `.gitattributes` are left out, as in GitHub's **Download ZIP**.
 - File dates are fixed, so the same sources always give the same ZIP and checksum.
 
 Attach the ZIPs and `SHA256SUMS.txt` to the GitHub release.
