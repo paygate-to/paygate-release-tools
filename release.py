@@ -12,9 +12,15 @@ Checks, per repository:
     published fingerprint); no private keys and no test keys anywhere;
   * leftovers: no local test hosts, "TEST ONLY" helpers or debug dumps in shipped files;
   * syntax: php -l for PHP files, node --check for JavaScript, valid JSON for manifests;
-  * versions: the version numbers inside one repository agree (plugin header and readme.txt,
-    composer.json or package.json and CHANGELOG.md, module constants and manifests);
-  * links: READMEs link to paygate.to.
+  * versions: the version numbers inside one repository agree (plugin header, VERSION constant,
+    readme.txt Stable tag and changelog, composer.json or package.json and CHANGELOG.md, module
+    constants and manifests);
+  * install ZIPs: ZIPs kept in a repository match the source folders they are built from;
+  * SDK versions: paygate-laravel accepts the paygate-php version released next to it;
+  * links: READMEs link to paygate.to;
+  * shared hosts: no code defaults to the shared api.paygate.to / api.paygate.sbs or
+    checkout.paygate.to / checkout.paygate.sbs (they no longer accept store traffic; every store
+    uses its own dedicated API endpoint and checkout domain).
 
 Exit code 0 when nothing failed (warnings allowed), 1 otherwise. Python 3.8+, standard library only;
 php and node are used when they are installed.
@@ -97,7 +103,26 @@ def read_text(path):
     return data.decode('utf-8', errors='replace')
 
 
+# The shared PayGate hosts as a whole string literal (a default or a URL) in code. Tests may name them.
+SHARED_HOST_LITERAL = re.compile(r"""['"`](?:https?://)?(?:api|checkout)\.paygate\.(?:to|sbs)(?:/[^'"`]*)?['"`]""")
+CODE_EXT = {'.php', '.js', '.mjs', '.cjs', '.ts', '.xml', '.html', '.twig', '.tpl', '.phtml', '.json'}
+
+
 # ---------------------------------------------------------------- checks
+def check_shared_hosts(repo, root):
+    for path in walk(root):
+        relpath = rel(path, root)
+        if os.path.splitext(path)[1].lower() not in CODE_EXT or re.match(r'(?:tests?|spec)/', relpath):
+            continue
+        text = read_text(path)
+        if text is None:
+            continue
+        match = SHARED_HOST_LITERAL.search(text)
+        if match:
+            line = text.count('\n', 0, match.start()) + 1
+            report(repo, 'FAIL', '%s:%d: uses the shared %s (use the store\'s own API endpoint / checkout domain setting)' % (relpath, line, match.group(0)))
+
+
 def check_keys(repo, root):
     found_published = False
     for path in walk(root):
@@ -181,8 +206,12 @@ def collect_versions(kind, root):
                 text = read_text(os.path.join(root, name)) or ''
                 if re.search(r'^\s*\*?\s*Plugin Name:', text, re.M):
                     found[name + ' header'] = first(r'^\s*\*?\s*Version:\s*([0-9.]+)', text, re.M)
+                    found[name + ' VERSION'] = first(r"const\s+VERSION\s*=\s*'([0-9.]+)'", text)
         if os.path.exists(os.path.join(root, 'readme.txt')):
-            found['readme.txt Stable tag'] = first(r'^Stable tag:\s*([0-9.]+)', read_text(os.path.join(root, 'readme.txt')), re.M)
+            readme = read_text(os.path.join(root, 'readme.txt')) or ''
+            found['readme.txt Stable tag'] = first(r'^Stable tag:\s*([0-9.]+)', readme, re.M)
+            log = readme.split('== Changelog ==', 1)[1] if '== Changelog ==' in readme else ''
+            found['readme.txt changelog'] = first(r'^=\s*[Vv]?([0-9]+(?:\.[0-9]+)+)\s*=', log, re.M)
     elif kind in ('fossbilling', 'paymenter', 'whmcs', 'magento', 'opencart', 'prestashop'):
         for path in walk(root):
             if not path.endswith(('.php', '.json', '.xml')):
@@ -232,6 +261,44 @@ def check_versions(repo, kind, root):
     if len(distinct) > 1:
         report(repo, 'FAIL', 'version numbers disagree: ' + ', '.join('%s=%s' % kv for kv in sorted(versions.items())))
     return max(distinct, key=lambda v: [int(x) for x in v.split('.')])
+
+
+def check_bundled_zips(repo, root):
+    """Install ZIPs kept in the repository (OpenCart .ocmod.zip, PrestaShop module zip) must hold
+    exactly the files of the source folders they are built from."""
+    for name in sorted(os.listdir(root)):
+        if not name.endswith('.zip'):
+            continue
+        try:
+            archive = zipfile.ZipFile(os.path.join(root, name))
+        except zipfile.BadZipFile:
+            report(repo, 'FAIL', '%s is not a valid ZIP' % name)
+            continue
+        entries = [n for n in archive.namelist() if not n.endswith('/')]
+        tops = sorted({n.split('/')[0] for n in entries})
+        if not tops or not all(os.path.exists(os.path.join(root, t)) for t in tops):
+            continue  # not built from this repository's folders
+        stale = [n for n in entries if not os.path.isfile(os.path.join(root, n)) or archive.read(n) != open(os.path.join(root, n), 'rb').read()]
+        missing = []
+        for top in tops:
+            base = os.path.join(root, top)
+            for path in (walk(base) if os.path.isdir(base) else [base]):
+                if rel(path, root) not in entries:
+                    missing.append(rel(path, root))
+        if stale or missing:
+            report(repo, 'FAIL', '%s is out of date with the source: %s' % (name, ', '.join((['changed: ' + n for n in stale] + ['not in zip: ' + n for n in missing])[:6])))
+
+
+def check_sdk_dependency(roots):
+    """paygate-laravel must accept the paygate-php version released next to it."""
+    lv, php = roots.get('paygate-laravel'), roots.get('paygate-php')
+    if not lv or not php:
+        return
+    constraint = (json.load(open(os.path.join(lv, 'composer.json'), encoding='utf-8')).get('require') or {}).get('paygate-to/paygate-php', '')
+    version = first(r"const VERSION\s*=\s*'([0-9.]+)'", read_text(os.path.join(php, 'src', 'Client.php')) or '')
+    majors = re.findall(r'\^\s*(\d+)\.', constraint)
+    if version and majors and version.split('.')[0] not in majors:
+        report('paygate-laravel', 'FAIL', 'composer.json requires paygate-to/paygate-php %s, which excludes paygate-php %s' % (constraint, version))
 
 
 def check_links(repo, root):
@@ -323,6 +390,7 @@ def main():
         print('No repositories found in %s. Use --root.' % args.root)
         return 1
     built = []
+    roots = {}
     for repo in names:
         root = os.path.join(args.root, repo)
         if not os.path.isdir(root):
@@ -333,14 +401,18 @@ def main():
         if kind not in ('npm', 'composer', 'unknown') and not has_key:
             report(repo, 'WARN', 'no %s found (callbacks cannot be verified without it)' % PUBLISHED_KEY_NAME)
         check_leftovers(repo, root)
+        check_shared_hosts(repo, root)
         n_php, n_js = check_syntax(repo, root)
         version = check_versions(repo, kind, root)
         check_links(repo, root)
+        check_bundled_zips(repo, root)
+        roots[repo] = root
         report(repo, 'INFO', '%s, version %s, %d PHP and %d JS files checked' % (kind, version or '?', n_php, n_js))
         failed = any(r == repo and level == 'FAIL' for r, level, _ in RESULTS)
         if args.package and not failed:
             built.append(package(repo, root, version, args.out))
 
+    check_sdk_dependency(roots)
     width = max(len(n) for n in names)
     for level in ('FAIL', 'WARN', 'INFO'):
         for repo, lv, message in RESULTS:

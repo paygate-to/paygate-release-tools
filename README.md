@@ -11,8 +11,11 @@ For every repository it finds next to this folder:
 | **Keys** | A private key, a test key or any `.pem` other than `paygate_callback_public_v1.pem` is present, or that file is not the published key (md5 `e6a0d8bf66a5d2f9bbdf6a9c9ca694c0`, the same as [paygate.to/docs/paygate_callback_public.pem](https://paygate.to/docs/paygate_callback_public.pem)). |
 | **Leftovers** | Shipped files contain a private key, a reference to a test key, a "TEST ONLY" helper or a local test host. Local addresses with a port and debug dumps of request data are warnings. |
 | **Syntax** | `php -l` fails on a PHP file, `node --check` fails on a JavaScript file, or a JSON manifest is invalid. |
-| **Versions** | The version numbers inside one repository disagree: plugin header and `readme.txt` *Stable tag*, `MODULE_VERSION` and `#[ExtensionMeta]`, `composer.json`/`package.json`/`install.json`, PrestaShop `$this->version`, SDK `VERSION` constants and the top entry of `CHANGELOG.md`. |
+| **Versions** | The version numbers inside one repository disagree: plugin header, `VERSION` constant, `readme.txt` *Stable tag* and its top changelog entry, `MODULE_VERSION` and `#[ExtensionMeta]`, `composer.json`/`package.json`/`install.json`, PrestaShop `$this->version`, SDK `VERSION` constants and the top entry of `CHANGELOG.md`. |
+| **Install ZIPs** | A ZIP kept in the repository (OpenCart `.ocmod.zip`, PrestaShop module ZIP) differs from the source folders it is built from, or misses one of their files. |
+| **SDK versions** | `paygate-laravel` requires a `paygate-to/paygate-php` version that excludes the paygate-php version next to it, so a release of both would not install together. |
 | **Links** | (warning) `README.md` links to withoutkyc.to instead of paygate.to, or has no paygate.to link. |
+| **Shared hosts** | Code (outside `tests/`) uses `api.paygate.to`, `api.paygate.sbs`, `checkout.paygate.to` or `checkout.paygate.sbs` as a string literal, for example as a default or fallback. Every store must use its own dedicated API endpoint and checkout domain. |
 
 `php` and `node` are used when installed; without them the syntax checks are skipped with a warning.
 
